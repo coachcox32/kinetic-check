@@ -184,6 +184,14 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
           </div>
         </div>
       </div>
+      <div class="field"><span class="eyebrow">Video speed</span>
+        <div class="seg">
+          <input type="radio" name="slow" id="slow-1" value="1" checked><label for="slow-1">Normal</label>
+          <input type="radio" name="slow" id="slow-4" value="4"><label for="slow-4">Slow-mo 120 fps</label>
+          <input type="radio" name="slow" id="slow-8" value="8"><label for="slow-8">Slow-mo 240 fps</label>
+        </div>
+        <p class="note">Slow motion gives sharper key frames. Pick the frame rate it was filmed at, and keep the whole motion inside the slowed part of the clip.</p>
+      </div>
       <div class="field"><span class="eyebrow">Where to put the phone</span>
         <ul class="tips" id="cam-tips"></ul>
       </div>
@@ -210,6 +218,11 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
   <main id="view-pro-numbers" class="wrap" style="padding:0" hidden></main>
 
   <main id="view-history" class="wrap" style="padding:0" hidden>
+    <section class="card">
+      <h2>Accuracy check</h2>
+      <p class="note">How the app's numbers compare with real radar and launch monitor readings you have saved.</p>
+      <div id="acc"></div>
+    </section>
     <section class="card">
       <h2>Your sessions</h2>
       <p class="note">Saved in this browser only. Clearing site data removes them.</p>
@@ -248,6 +261,7 @@ function refVec(frames,i,span,a,b){let x=0,z=0,n=0;const t=frames[i].t;for(const
 function speeds(frames,pts,unit){const n=frames.length,v=new Array(n).fill(0);
   for(let i=0;i<n;i++){let j=i,k=i;while(j>0&&frames[i].t-frames[j].t<0.03)j--;while(k<n-1&&frames[k].t-frames[i].t<0.03)k++;const dt=frames[k].t-frames[j].t;v[i]=dt>0?d2(pts[k],pts[j])/dt/unit:0;}
   const s=v.slice();for(let i=1;i<n-1;i++)s[i]=med([v[i-1],v[i],v[i+1]]);return s;}
+function nearestIdx(frames,t){let b=0,bd=Infinity;for(let i=0;i<frames.length;i++){const d=Math.abs(frames[i].t-t);if(d<bd){bd=d;b=i;}}return b;}
 function argBest(n,ok,val,min){let b=-1,bv=min?Infinity:-Infinity;for(let i=0;i<n;i++){if(!ok(i))continue;const x=val(i);if(min?x<bv:x>bv){bv=x;b=i;}}return b;}
 
 /* Fast pass helper for the app: when does the key body part move fastest? */
@@ -255,12 +269,12 @@ function peakTime(frames,cfg){frames=frames.filter(f=>f&&f.lm);if(frames.length<
   const unit=med(frames.map(f=>d2(shMid(f),hipMid(f))));const pts=cfg.sport==='golf'?frames.map(hands):frames.map(f=>f.lm[SIDE[cfg.hand].wr]);
   const v=speeds(frames,pts,unit);const i=argBest(frames.length,()=>true,k=>v[k]);return i<0?null:frames[i].t;}
 
-function golfPhases(frames,unit){
+function golfPhases(frames,unit,ov){ov=ov||{};
   const n=frames.length,H=frames.map(hands),v=speeds(frames,H,unit);
   const iPk=argBest(n,()=>true,i=>v[i]);
   if(iPk<0||v[iPk]<2.2)throw fail('nomotion');
   const tPk=frames[iPk].t;
-  const iTop=argBest(n,i=>frames[i].t>=tPk-1.7&&frames[i].t<=tPk-0.04,i=>H[i].y,true);
+  let iTop=argBest(n,i=>frames[i].t>=tPk-1.7&&frames[i].t<=tPk-0.04,i=>H[i].y,true);
   if(iTop<0)throw fail('nomotion');
   const thr=Math.max(0.35,0.05*v[iPk]);let iAd=-1,first=iTop;
   let moving=false;
@@ -272,6 +286,11 @@ function golfPhases(frames,unit){
   if(iImp<0)iImp=Math.min(n-1,iPk);
   let iFin=argBest(n,i=>frames[i].t>=frames[iImp].t+0.25&&frames[i].t<=frames[iImp].t+1.6,i=>H[i].y,true);
   if(iFin<0)iFin=n-1;
+  if(ov.address!=null)iAd=nearestIdx(frames,ov.address);
+  if(ov.top!=null)iTop=nearestIdx(frames,ov.top);
+  if(ov.impact!=null)iImp=nearestIdx(frames,ov.impact);
+  if(ov.finish!=null)iFin=nearestIdx(frames,ov.finish);
+  if(!(iAd<iTop&&iTop<iImp))throw fail('order');
   return {addr:iAd,top:iTop,impact:iImp,finish:iFin,back:frames[iTop].t-frames[iAd].t,down:frames[iImp].t-frames[iTop].t};
 }
 function crossX(frames,H,i0,i1,y){for(let i=i0;i<i1;i++){const a=H[i],b=H[i+1];if((a.y-y)*(b.y-y)<=0&&a.y!==b.y){const u=(y-a.y)/(b.y-a.y);return a.x+u*(b.x-a.x);}}return NaN;}
@@ -279,7 +298,7 @@ function crossX(frames,H,i0,i1,y){for(let i=i0;i<i1;i++){const a=H[i],b=H[i+1];i
 function analyzeGolf(frames,cfg){
   const lead=SIDE[cfg.hand==='R'?'L':'R'],trail=SIDE[cfg.hand==='R'?'R':'L'];
   const unit=med(frames.map(f=>d2(shMid(f),hipMid(f))));
-  const ph=golfPhases(frames,unit),A=ph.addr,T=ph.top,I=ph.impact;
+  const ph=golfPhases(frames,unit,cfg.override),A=ph.addr,T=ph.top,I=ph.impact;
   const leg=near(frames,A,0.2,f=>(d2(f.lm[23],f.lm[25])+d2(f.lm[25],f.lm[27])+d2(f.lm[24],f.lm[26])+d2(f.lm[26],f.lm[28]))/2);
   const pxIn=(leg/0.49)/cfg.heightIn;
   const sA=0.15,sT=0.03,sI=0.012,m={};let handMph=null;
@@ -321,10 +340,13 @@ function analyzePitch(frames,cfg){
   const thr=SIDE[cfg.hand],glv=SIDE[cfg.hand==='R'?'L':'R'],n=frames.length;
   const unit=med(frames.map(f=>d2(shMid(f),hipMid(f))));
   const v=speeds(frames,frames.map(f=>f.lm[thr.wr]),unit);
-  const iR=argBest(n,()=>true,i=>v[i]);
+  const ov=cfg.override||{};
+  let iR=argBest(n,()=>true,i=>v[i]);
   if(iR<0||v[iR]<4)throw fail('nomotion');
+  if(ov.release!=null)iR=nearestIdx(frames,ov.release);
   const tR=frames[iR].t;
-  const iK=argBest(n,i=>frames[i].t>=tR-3&&frames[i].t<=tR-0.25,i=>frames[i].lm[glv.kn].y,true);
+  let iK=argBest(n,i=>frames[i].t>=tR-3&&frames[i].t<=tR-0.25,i=>frames[i].lm[glv.kn].y,true);
+  if(ov.lift!=null)iK=nearestIdx(frames,ov.lift);
   if(iK<0)throw fail('short');
   const an=frames.map(f=>f.lm[glv.an]),va=speeds(frames,an,unit);
   const inWin=i=>i>iK&&i<=iR;
@@ -333,6 +355,8 @@ function analyzePitch(frames,cfg){
   let iF=-1;
   if(iPa>=0)for(let i=iPa+1;i<=iR;i++){if(an[i].y>=yG-0.12*unit&&va[i]<0.35*va[iPa]){iF=i;break;}}
   if(iF<0||tR-frames[iF].t<0.05){iF=argBest(n,i=>i>iK&&frames[i].t<=tR-0.14,i=>frames[i].t);if(iF<0)iF=Math.max(iK+1,iR-1);}
+  if(ov.plant!=null)iF=nearestIdx(frames,ov.plant);
+  if(!(iK<iF&&iF<iR))throw fail('order');
   const hPx=near(frames,iK,0.15,f=>d2(f.lm[thr.hip],f.lm[thr.kn])+d2(f.lm[thr.kn],f.lm[thr.an]))/0.49;
   const sF=0.02,sR=0.012,m={};
   const leadF=nearPt(frames,iF,sF,f=>f.lm[glv.an]),backF=nearPt(frames,iF,sF,f=>f.lm[thr.an]),backK=nearPt(frames,iK,0.1,f=>f.lm[thr.an]);
@@ -520,12 +544,20 @@ function gradeAll(metrics,cfg){const ids=SETS[cfg.sport][cfg.view].filter(id=>id
   const prios=rows.filter(r=>r.status!=='good'&&DEFS[r.id][r.dir]&&DEFS[r.id][r.dir].tip).sort((a,b)=>a.score-b.score).slice(0,3);
   return {rows,score,prios};}
 /* Rough ball-flight estimate from peak hand speed. Factors fit to published tour and amateur averages. */
-function golfSpeed(handMph,club){const k=club==='driver'?5.3:4.4,smash=club==='driver'?1.45:1.33;
-  const carry=b=>Math.max(0,club==='driver'?2.06*b-71:1.84*b-50);
+const SMASH={driver:1.45,iron:1.33},CARRY={driver:[2.06,71],iron:[1.84,50]};
+function golfSpeed(handMph,club,tune){const k=(club==='driver'?5.3:4.4)*(tune||1),smash=SMASH[club],cc=CARRY[club];
+  const carry=b=>Math.max(0,cc[0]*b-cc[1]);
   const one=f=>{const c=handMph*k*f,b=c*smash;return {club:c,ball:b,carry:carry(b)};};
-  return {lo:one(0.88),mid:one(1),hi:one(1.12)};}
-function pitchVelo(dt,flightFt){const mph=t=>flightFt/t*0.6818/0.95;return {mid:mph(dt),lo:mph(dt+1/30),hi:dt>1/30+0.05?mph(dt-1/30):mph(dt)};}
-root.KC={analyze,peakTime,gradeAll,DEFS,SETS,target,golfSpeed,pitchVelo};
+  const spread=tune?0.05:0.12;
+  return {lo:one(1-spread),mid:one(1),hi:one(1+spread)};}
+/* club speed that would produce a given carry, to turn a carry reading into a tuning factor */
+function clubFromCarry(carry,club){const cc=CARRY[club];return (carry+cc[1])/cc[0]/SMASH[club];}
+/* personal tuning factor from saved real readings: median of real club speed / untuned estimate */
+function tuneFactor(entries,club){const r=[];for(const e of entries){const i=e.info||{},a=i.actual||{};if(e.cfg.sport!=='golf'||e.cfg.club!==club||!(i.handMph>3))continue;
+    const est=golfSpeed(i.handMph,club).mid.club;let real=null;if(a.club>20)real=a.club;else if(a.carry>20)real=clubFromCarry(a.carry,club);if(real)r.push(real/est);}
+  return r.length?{k:med(r),n:r.length}:null;}
+function pitchVelo(dt,flightFt,frame){frame=frame||1/30;const mph=t=>flightFt/t*0.6818/0.95;return {mid:mph(dt),lo:mph(dt+frame),hi:dt>frame+0.05?mph(dt-frame):mph(dt)};}
+root.KC={analyze,peakTime,gradeAll,DEFS,SETS,target,golfSpeed,pitchVelo,tuneFactor,clubFromCarry};
 })(typeof window!=='undefined'?window:globalThis);
 </script>
 
@@ -535,7 +567,7 @@ root.KC={analyze,peakTime,gradeAll,DEFS,SETS,target,golfSpeed,pitchVelo};
 "use strict";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const cfg={sport:'golf',club:'iron',view:'face',hand:'R',heightIn:70};
+const cfg={sport:'golf',club:'iron',view:'face',hand:'R',heightIn:70,slow:1};
 const VIEWS={golf:[['face','Face-on (from the side)'],['dtl','Down the line (from behind)']],pitch:[['side','Side (open side)'],['behind','Behind the mound']]};
 const TIPS={
  face:['Phone straight in front of your chest, about 10 feet away, at hand height.','Hold it upright. Your whole body and the club at the top must stay in the frame.','Stand still at address for one second before you swing.'],
@@ -543,7 +575,7 @@ const TIPS={
  side:['Phone on your open side: third-base side for a righty, first-base side for a lefty.','Turn it sideways, 15 to 20 feet away, level with the middle of your stride.','Keep the rubber and your landing spot both in the frame.'],
  behind:['Phone behind the mound, in line with the rubber and the plate, chest high.','Hold it upright, 12 to 15 feet back, so it sees your back at release.','Keep both feet in the frame from leg lift to landing.']
 };
-const COMMON=['Regular video works best, 60 frames per second if your phone offers it. Keep the clip under 10 seconds.','Bright light, a plain background, and only one person in the shot.'];
+const COMMON=['Use 60 frames per second or slow motion if your phone offers it, and set Video speed to match. Keep the clip short: one swing or one pitch.','Bright light, a plain background, and only one person in the shot.'];
 
 /* setup form */
 function buildViews(){const box=$('seg-view');box.innerHTML=VIEWS[cfg.sport].map(([v,l],i)=>`<input type="radio" name="view" id="view-${v}" value="${v}"${i===0?' checked':''}><label for="view-${v}">${l}</label>`).join('');cfg.view=VIEWS[cfg.sport][0][0];}
@@ -555,7 +587,7 @@ function syncSetup(){$('f-club').hidden=cfg.sport!=='golf';$('hand-lbl').textCon
   $('h-ft').value=Math.floor(h/12);$('h-in').value=h%12;
   const up=()=>{cfg.heightIn=(+$('h-ft').value)*12+(+$('h-in').value);try{localStorage.setItem('kc_height',cfg.heightIn);}catch(e){}};
   $('h-ft').onchange=up;$('h-in').onchange=up;})();
-document.addEventListener('change',e=>{const t=e.target;if(t.name==='sport'){cfg.sport=t.value;buildViews();syncSetup();}
+document.addEventListener('change',e=>{const t=e.target;if(t.name==='slow'){cfg.slow=+t.value;return;}if(t.name==='sport'){cfg.sport=t.value;buildViews();syncSetup();if(!current)renderReport(cfg.sport==='golf'?EXAMPLE:EXAMPLE_PITCH,true);}
   else if(t.name==='club')cfg.club=t.value;else if(t.name==='view'){cfg.view=t.value;syncSetup();}else if(t.name==='hand')cfg.hand=t.value;});
 buildViews();syncSetup();
 
@@ -598,6 +630,7 @@ function say(msg){const a=$('alert');a.textContent=msg;a.hidden=!msg;if(msg)a.sc
 const ERR={nobody:'I could not find a person in most of the video. Make sure your whole body is in the frame with good light, then try again.',
   nomotion:cfgNow=>cfgNow.sport==='golf'?'I found you but not a full swing. Start the clip at address, stand still for a second, and keep your hands in view all the way.':'I found you but not a full throw. Keep your throwing arm in view and include the whole delivery from leg lift to release.',
   short:'The clip starts too late. Begin recording before the leg lift.',
+  order:'Those frames are out of order. Each key moment has to come after the one before it.',
   tracker:'The body tracker did not load. Check your connection and reload. If it still fails, this viewer is blocking it: tell Claude "tracker blocked".',
   video:'That video would not open on this phone. Try recording a new one with the Record button.'};
 
@@ -625,14 +658,14 @@ async function run(file){
       bar.style.width=(70*i/n1).toFixed(1)+'%';txt.textContent='Tracking your body, pass 1 of 2.';}
     const found=frames.filter(f=>f.lm).length;if(found<Math.max(12,frames.length*0.4))throw Object.assign(new Error('nobody'),{code:'nobody'});
     const tp=KC.peakTime(frames,runCfg);
-    if(tp!=null){const a=Math.max(0,tp-(runCfg.sport==='golf'?0.5:0.4)),b=Math.min(dur-0.03,tp+0.2),fs=1/120,n2=Math.floor((b-a)/fs);
+    const sl=runCfg.slow||1;
+    if(tp!=null){const a=Math.max(0,tp-(runCfg.sport==='golf'?0.5:0.4)*sl),b=Math.min(dur-0.03,tp+0.2*sl),fs=sl>1?1/30:1/120,n2=Math.floor((b-a)/fs);
       try{pose.reset();}catch(e){}
       for(let i=0;i<=n2;i++){const f=await grab(pose,a+i*fs);frames.push(f);paint(live,f);bar.style.width=(70+25*i/Math.max(1,n2)).toFixed(1)+'%';txt.textContent='Slowing down the fast part, pass 2 of 2.';}}
     const good=frames.filter(f=>f.lm).sort((x,y)=>x.t-y.t);
-    const res=KC.analyze(good,runCfg);
+    const res=KC.analyze(realTime(good,sl),runCfg);
     txt.textContent='Building your report.';
-    const thumbs=[];const tc=document.createElement('canvas');tc.width=180;tc.height=Math.round(180*work.height/work.width);
-    for(const p of res.phases){await seek(p.t);await raf();paint(tc,nearest(good,p.t));thumbs.push({...p,img:tc.toDataURL('image/jpeg',0.7)});}
+    const thumbs=await makeThumbs(res.phases,good,sl);
     bar.style.width='100%';
     current={cfg:runCfg,metrics:res.metrics,info:res.info,phases:thumbs,frames:good,ts:Date.now()};
     prog.hidden=true;renderReport(current,false);saveHistory(current);
@@ -643,6 +676,10 @@ async function run(file){
     renderReport(EXAMPLE,true);
   }
 }
+/* frames are captured on the video's clock; the engine needs real-world time */
+function realTime(frames,sl){return sl>1?frames.map(f=>({...f,t:f.t/sl})):frames;}
+async function makeThumbs(phases,frames,sl){const out=[],tc=document.createElement('canvas');tc.width=180;tc.height=Math.round(180*work.height/work.width);
+  for(const p of phases){const vt=p.t*sl;await seek(vt);await raf();paint(tc,nearest(frames,vt));out.push({...p,t:vt,img:tc.toDataURL('image/jpeg',0.7)});}return out;}
 function nearest(frames,t){let b=null,bd=1e9;for(const f of frames){const d=Math.abs(f.t-t);if(d<bd){bd=d;b=f;}}return b;}
 for(const id of ['file-rec','file-pick'])$(id).addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(f)run(f);});
 
@@ -652,14 +689,15 @@ function fmtVal(id,v){const d=KC.DEFS[id];if(d.fmt)return d.fmt(v);return Math.r
 function fmtRange(id,lo,hi){const d=KC.DEFS[id];const u=d.unit==='°'?'°':d.unit===':1'?' : 1':' '+d.unit;return lo+' to '+hi+u;}
 function pct(d,v){return (100*Math.max(0,Math.min(1,(v-d.axis[0])/(d.axis[1]-d.axis[0])))).toFixed(1);}
 const STAT={good:'In range',near:'Close',bad:'Work on this'};
-function renderReport(r,example){
+function renderReport(r,example,keepT){
   const g=KC.gradeAll(r.metrics,r.cfg),c=r.cfg;
   const chips=[NAMES[c.sport],c.sport==='golf'?NAMES[c.club]:null,NAMES[c.view],(c.hand==='R'?'Right':'Left')+'-handed'].filter(Boolean).map(x=>`<span class="chip">${x}</span>`).join('');
   const verdict=g.score>=85?'Close to the pro pattern in this view.':g.score>=65?'Solid base with a couple of clear gains.':'A few big pieces to fix first.';
-  let h=`<section class="card"><div class="scorehead"><div class="score">${g.score}<small>/100</small></div><div class="scoremeta">${example?'<span class="tag">Example report</span>':''}<h2>${example?'What you will get':'Mechanics score'}</h2><p>${example?'Sample numbers for a mid-handicap iron swing. Record a video above to replace them with yours.':verdict}</p><div class="chips">${chips}</div></div></div>`;
+  let h=`<section class="card"><div class="scorehead"><div class="score">${g.score}<small>/100</small></div><div class="scoremeta">${example?'<span class="tag">Example report</span>':''}<h2>${example?'What you will get':'Mechanics score'}</h2><p>${example?(c.sport==='golf'?'Sample numbers for a mid-handicap iron swing.':'Sample numbers for a high school pitcher.')+' Record a video above to replace them with yours.':verdict}</p><div class="chips">${chips}</div></div></div>`;
   if(r.phases&&r.phases.length&&!example){h+=`<div class="thumbs">${r.phases.map((p,i)=>`<button type="button" data-jump="${i}"><img alt="${esc(p.label)} position" src="${p.img}"><span>${esc(p.label)}</span></button>`).join('')}</div>
     <div class="stage"><canvas id="review"></canvas></div><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Scrub through the video">
-    <div class="row"><button class="btn small" type="button" id="play">Play at quarter speed</button><button class="btn small" type="button" id="fr-b" aria-label="Back one step">&#9664; Step</button><button class="btn small" type="button" id="fr-f" aria-label="Forward one step">Step &#9654;</button><span class="note" id="clock"></span></div>`;}
+    <div class="row"><button class="btn small" type="button" id="play">Play at quarter speed</button><button class="btn small" type="button" id="fr-b" aria-label="Back one step">&#9664; Step</button><button class="btn small" type="button" id="fr-f" aria-label="Forward one step">Step &#9654;</button><span class="note" id="clock"></span></div>
+    <div class="field"><span class="eyebrow">Wrong frame picked? Move to the right frame, then set it</span><div class="row">${r.phases.map(p=>`<button class="btn small" type="button" data-setkey="${p.key}">Set as ${esc(p.label.toLowerCase())}</button>`).join('')}</div><p class="note" id="key-msg" aria-live="polite">${r.cfg.override&&Object.keys(r.cfg.override).length?'Using your chosen frames. <button class="btn small" type="button" id="key-reset">Go back to automatic</button>':''}</p></div>`;}
   h+=`</section>`;
   h+=analyticsCard(r,example);
   if(g.prios.length){h+=`<section class="card"><h2>Fix these first</h2><div class="prio">`+g.prios.map(p=>{const d=KC.DEFS[p.id],t=d[p.dir];
@@ -673,43 +711,60 @@ function renderReport(r,example){
       <div class="more"><p>${esc(d.what)}</p><p>${d.src==='tour'?'Measured data: ':''}${esc(d.ref)}</p></div></details></li>`;}).join('')+`</ul>`;
   if(r.info&&r.info.plantToRelease!=null)h+=`<p class="note">Foot plant to release: ${r.info.plantToRelease.toFixed(2)} s. Pros take about 0.145 s. Phone video is too slow to grade this closely.</p>`;
   if(r.info&&r.info.back!=null)h+=`<p class="note">Backswing ${r.info.back.toFixed(2)} s, downswing ${r.info.down.toFixed(2)} s.</p>`;
-  h+=`<p class="note">These are estimates from one phone camera. Angles that involve rotation can be off by about 10°, so trust trends across several videos over any single number.${c.sport==='pitch'?' Pro ranges come from adult pitchers. Stop throwing if anything hurts.':''}</p></section>`;
+  h+=`<p class="note">These are estimates from one phone camera. Angles that involve rotation can be off by about 10°, so trust trends across several videos over any single number.</p>${c.sport==='pitch'?'<p class="note">Pro ranges come from adult pitchers, so younger players should treat them as a direction, not a target. Stop throwing if anything hurts, and follow the <a href="https://www.mlb.com/pitch-smart" target="_blank" rel="noopener">Pitch Smart</a> pitch-count and rest guidelines for your age.</p>':''}</section>`;
   $('report').innerHTML=h;
-  if(!example&&r.frames)wireReview(r);
-  if(!example)$('report').scrollIntoView({block:'start',behavior:'smooth'});
+  if(!example&&r.frames)wireReview(r,keepT);
+  if(!example)wireActual(r);
+  if(!example&&keepT==null)$('report').scrollIntoView({block:'start',behavior:'smooth'});
 }
 const rng=(a,b,u)=>Math.round(a)+' to '+Math.round(b)+(u?' '+u:'');
 function analyticsCard(r,example){const c=r.cfg,i=r.info||{};
   if(c.sport==='golf'){
     if(c.view!=='face'||!(i.handMph>3))return `<section class="card"><h2>Speed and distance</h2><p>${c.view==='face'?'I could not read your hand speed from this clip.':'Film face-on to get speed and distance estimates. From behind, your hands move toward the camera and the speed reads far too low.'}</p></section>`;
-    const e=KC.golfSpeed(i.handMph,c.club);
-    return `<section class="card"><h2>Speed and distance</h2><div class="tiles">
+    const tf=KC.tuneFactor(loadHistory().filter(x=>x.ts!==r.ts),c.club),e=KC.golfSpeed(i.handMph,c.club,tf&&tf.k);
+    return `<section class="card"><h2>Speed and distance</h2>${tf?`<p class="note">Tuned to you from ${tf.n} real reading${tf.n>1?'s':''} with this club.</p>`:''}<div class="tiles">
       <div class="tile"><b>${i.handMph.toFixed(1)} mph</b><span>Peak hand speed. PGA Tour average 20.8 with driver.</span></div>
       <div class="tile"><b>${rng(e.lo.club,e.hi.club,'mph')}</b><span>Estimated club speed${c.club==='iron'?' (7-iron)':''}</span></div>
       <div class="tile"><b>${rng(e.lo.ball,e.hi.ball,'mph')}</b><span>Estimated ball speed on a solid strike</span></div>
       <div class="tile big"><b>${rng(e.lo.carry,e.hi.carry)}</b><span>Estimated carry, yards</span></div></div>
       <p class="note">These are estimates worked out from how fast your hands move, not measurements of the ball. Hand speed explains most of the difference in club speed between golfers, but release and strike quality move the real number. Use it to track change from session to session.</p>
-      <p class="note">Spin cannot be read from body video; it takes a launch monitor that sees the ball. For reference, PGA Tour averages are about 2,545 rpm with driver and 7,124 rpm with a 7-iron.</p></section>`;}
+      <p class="note">Spin cannot be read from body video; it takes a launch monitor that sees the ball. For reference, PGA Tour averages are about 2,545 rpm with driver and 7,124 rpm with a 7-iron.</p>${example?'':actualForm(r)}</section>`;}
   if(example)return '';
   const saved=i.velo?`<div class="tiles"><div class="tile big"><b>${Math.round(i.velo.mid)} mph</b><span>Release speed, likely ${rng(i.velo.lo,i.velo.hi,'mph')}</span></div></div>`:'';
-  if(!r.frames)return saved?`<section class="card"><h2>Pitch velocity</h2>${saved}</section>`:'';
-  return `<section class="card"><h2>Pitch velocity</h2><p class="note">Timed from the video: mark the frame where the ball leaves your hand and the frame where it reaches the catcher or target. Use the slider and Step buttons above. Works on regular video only, not slow-motion clips.</p>
+  if(!r.frames)return `<section class="card"><h2>Pitch velocity</h2>${saved||'<p class="note">Open a fresh analysis of the video to time the pitch.</p>'}${actualForm(r)}</section>`;
+  return `<section class="card"><h2>Pitch velocity</h2><p class="note">Timed from the video: mark the frame where the ball leaves your hand and the frame where it reaches the catcher or target. Use the slider and Step buttons above. Slow-motion clips work if Video speed was set before analyzing.</p>
     <div class="row"><button class="btn small" type="button" id="mk-rel">Mark release</button><span class="note" id="t-rel"></span></div>
     <div class="row"><button class="btn small" type="button" id="mk-arr">Mark ball arrival</button><span class="note" id="t-arr">not marked</span></div>
     <div class="field"><label class="eyebrow" for="v-dist">Distance</label><div class="row"><select id="v-dist"><option value="60.5">Mound, 60 ft 6 in</option><option value="54">Mound, 54 ft</option><option value="50">Mound, 50 ft</option><option value="46">Mound, 46 ft</option><option value="c">Measured throw, feet</option></select><input type="number" id="v-ft" min="10" max="200" step="1" value="45" aria-label="Throw distance in feet" hidden></div></div>
-    <div id="v-out">${saved}</div></section>`;}
+    <div id="v-out">${saved}</div>${actualForm(r)}</section>`;}
+/* real readings from a radar gun or launch monitor, saved next to the app's estimate */
+function actualForm(r){const a=(r.info&&r.info.actual)||{},golf=r.cfg.sport==='golf';
+  const f=golf?`<div class="row"><label class="note" for="a-club">Club speed, mph</label><input type="number" id="a-club" min="30" max="160" step="0.1" value="${a.club||''}"><label class="note" for="a-carry">Carry, yards</label><input type="number" id="a-carry" min="20" max="400" step="1" value="${a.carry||''}"></div>`
+    :`<div class="row"><label class="note" for="a-velo">Radar reading, mph</label><input type="number" id="a-velo" min="20" max="110" step="0.1" value="${a.velo||''}"></div>`;
+  return `<div class="field" style="border-top:1px solid var(--line);padding-top:12px"><span class="eyebrow">Have a real reading?</span><p class="note">${golf?'Enter what a launch monitor showed for this swing, or your normal carry with this club. The app uses it to tune your estimates and to track its accuracy.':'Enter the radar gun reading for this pitch. It is saved next to the app\'s estimate so you can check accuracy over time.'}</p>${f}<div class="row"><button class="btn small" type="button" id="a-save">Save reading</button><span class="note" id="a-msg" aria-live="polite"></span></div></div>`;}
+function wireActual(r){const b=$('a-save');if(!b)return;b.onclick=()=>{const num=id=>{const el=$(id);const v=el?parseFloat(el.value):NaN;return Number.isFinite(v)&&v>0?v:null;};
+  const a=r.cfg.sport==='golf'?{club:num('a-club'),carry:num('a-carry')}:{velo:num('a-velo')};
+  if(!Object.values(a).some(v=>v)){$('a-msg').textContent='Enter at least one number first.';return;}
+  r.info=r.info||{};r.info.actual=a;updateHistory(r);$('a-msg').textContent='Saved. See the accuracy check in History.';};}
 function wireVelo(r,getT,jump){if(!$('mk-rel'))return;const dur=video.duration;let tr=r.phases[r.phases.length-1].t,ta=null;
   const lab=()=>{$('t-rel').textContent='at '+tr.toFixed(2)+' s (auto-detected, adjust if needed)';$('t-arr').textContent=ta==null?'not marked':'at '+ta.toFixed(2)+' s';};
-  function calc(){lab();const out=$('v-out');if(ta==null)return;const dt=ta-tr;
+  const sl=r.cfg.slow||1;
+  function calc(){lab();const out=$('v-out');if(ta==null)return;const dt=(ta-tr)/sl;
     if(!(dt>0.12&&dt<3)){out.innerHTML='<p class="note">Arrival has to come after release. Check both marks.</p>';return;}
     const sel=$('v-dist').value;let ft;if(sel==='c'){ft=+$('v-ft').value;}else{ft=+sel-r.cfg.heightIn/12+2;}
     if(!(ft>8)){out.innerHTML='<p class="note">Enter the throw distance in feet.</p>';return;}
-    const v=KC.pitchVelo(dt,ft);r.info.velo=v;
-    out.innerHTML=`<div class="tiles"><div class="tile big"><b>${Math.round(v.mid)} mph</b><span>Release speed, likely ${rng(v.lo,v.hi,'mph')}</span></div><div class="tile"><b>${dt.toFixed(2)} s</b><span>Flight time over about ${Math.round(ft)} ft</span></div></div><p class="note">Average speed over the flight, adjusted up 5% because a pitch loses about 10% of its speed on the way to the plate. One video frame either way changes the answer, so 60 frames per second gives a tighter range.</p>`;
-    try{const h=loadHistory();const k=h.findIndex(x=>x.ts===r.ts);if(k>=0){h[k].info=r.info;localStorage.setItem('kc_history',JSON.stringify(h));}}catch(e){}}
+    const v=KC.pitchVelo(dt,ft,1/(30*sl));r.info.velo=v;
+    out.innerHTML=`<div class="tiles"><div class="tile big"><b>${Math.round(v.mid)} mph</b><span>Release speed, likely ${rng(v.lo,v.hi,'mph')}</span></div><div class="tile"><b>${dt.toFixed(2)} s</b><span>Flight time over about ${Math.round(ft)} ft</span></div></div><p class="note">Average speed over the flight, adjusted up 5% because a pitch loses about 10% of its speed on the way to the plate. One video frame either way changes the answer, so slow motion gives a tighter range.</p>`;
+    updateHistory(r);}
   $('mk-rel').onclick=()=>{tr=getT();calc();};$('mk-arr').onclick=()=>{ta=getT();calc();};
   $('v-dist').onchange=()=>{$('v-ft').hidden=$('v-dist').value!=='c';calc();};$('v-ft').oninput=calc;lab();}
-function wireReview(r){const cv=$('review'),scrub=$('scrub'),clock=$('clock'),play=$('play');if(!cv)return;
+async function rerun(r,ov,keepT){const c={...r.cfg,override:ov};let res;
+  try{res=KC.analyze(realTime(r.frames,c.slow||1),c);}catch(e){const m=$('key-msg');if(m)m.textContent=ERR[e.code]||'That frame could not be used. Try a nearby one.';return;}
+  const velo=r.info&&r.info.velo,actual=r.info&&r.info.actual;
+  r.cfg=c;r.metrics=res.metrics;r.info={...res.info};if(velo)r.info.velo=velo;if(actual)r.info.actual=actual;
+  r.phases=await makeThumbs(res.phases,r.frames,c.slow||1);
+  updateHistory(r);renderReport(r,false,keepT);}
+function wireReview(r,keepT){const cv=$('review'),scrub=$('scrub'),clock=$('clock'),play=$('play');if(!cv)return;
   cv.width=work.width;cv.height=work.height;const dur=video.duration;let busy=false,want=null,playing=false;
   let curT=0;
   async function show(t){curT=t;want=t;if(busy)return;busy=true;while(want!=null){const tt=want;want=null;await seek(tt);await raf();paint(cv,nearest(r.frames,tt));clock.textContent=tt.toFixed(2)+' s';}busy=false;}
@@ -718,20 +773,41 @@ function wireReview(r){const cv=$('review'),scrub=$('scrub'),clock=$('clock'),pl
   const step=d=>{stop();const t=Math.max(0,Math.min(dur-0.03,curT+d));scrub.value=Math.round(t/dur*1000);show(t);};
   $('fr-b').onclick=()=>step(-1/60);$('fr-f').onclick=()=>step(1/60);
   wireVelo(r,()=>curT,null);
+  document.querySelectorAll('[data-setkey]').forEach(b=>b.onclick=()=>{stop();const ov={...(r.cfg.override||{})};ov[b.dataset.setkey]=curT/(r.cfg.slow||1);rerun(r,ov,curT);});
+  if($('key-reset'))$('key-reset').onclick=()=>rerun(r,{},curT);
   function stop(){if(playing){playing=false;video.pause();play.textContent='Play at quarter speed';}}
   function loop(){if(!playing)return;paint(cv,nearest(r.frames,video.currentTime));scrub.value=Math.round(video.currentTime/dur*1000);clock.textContent=video.currentTime.toFixed(2)+' s';curT=video.currentTime;if(video.ended||video.currentTime>=dur-0.04){stop();return;}requestAnimationFrame(loop);}
   play.onclick=async()=>{if(playing){stop();return;}const first=r.phases[0].t,last=r.phases[r.phases.length-1].t;if(video.currentTime<first-0.5||video.currentTime>=last+0.3){await seek(Math.max(0,first-0.3));}
     try{video.playbackRate=0.25;await video.play();playing=true;play.textContent='Pause';loop();}catch(e){}};
-  show(r.phases[Math.min(1,r.phases.length-1)].t);scrub.value=Math.round(r.phases[Math.min(1,r.phases.length-1)].t/dur*1000);
+  const t0=keepT!=null?keepT:r.phases[Math.min(1,r.phases.length-1)].t;show(t0);scrub.value=Math.round(t0/dur*1000);
 }
 const EXAMPLE={cfg:{sport:'golf',club:'iron',view:'face',hand:'R',heightIn:70},
   metrics:{tempo:3.9,shoulderTurn:78,hipTurnTop:44,shoulderTiltTop:30,headSwayTop:-2.6,hipOpenImpact:17,hipShiftImpact:0.4,shoulderTiltImpact:26,headImpact:-1.2,spineTiltAddr:4,leadArmTop:158},
   info:{back:1.02,down:0.26,handMph:16.4}};
 
+const EXAMPLE_PITCH={cfg:{sport:'pitch',view:'side',hand:'R',heightIn:70},
+  metrics:{stride:72,leadKneeFC:58,kneeExt:4,trunkTiltBR:29,sepFC:41,elbowFlexFC:94,shoulderAbdFC:84},
+  info:{plantToRelease:0.17}};
+
 /* history */
 function loadHistory(){try{return JSON.parse(localStorage.getItem('kc_history')||'[]');}catch(e){return [];}}
 function saveHistory(r){try{const h=loadHistory();h.unshift({ts:r.ts,cfg:r.cfg,metrics:r.metrics,info:r.info});localStorage.setItem('kc_history',JSON.stringify(h.slice(0,60)));}catch(e){}}
-function renderHistory(){const h=loadHistory(),ul=$('hist');
+function updateHistory(r){try{const h=loadHistory();const k=h.findIndex(x=>x.ts===r.ts);if(k>=0){h[k]={ts:r.ts,cfg:r.cfg,metrics:r.metrics,info:r.info};localStorage.setItem('kc_history',JSON.stringify(h));}}catch(e){}}
+function accuracyRows(h){const rows=[];for(const e of h){const i=e.info||{},a=i.actual;if(!a)continue;const d=new Date(e.ts).toLocaleDateString();
+    if(e.cfg.sport==='golf'&&i.handMph>3){const est=KC.golfSpeed(i.handMph,e.cfg.club).mid;
+      if(a.club)rows.push({d,what:NAMES[e.cfg.club]+' club speed, mph',app:est.club,real:a.club});
+      if(a.carry)rows.push({d,what:NAMES[e.cfg.club]+' carry, yards',app:est.carry,real:a.carry});}
+    if(e.cfg.sport==='pitch'&&a.velo&&i.velo)rows.push({d,what:'Pitch velocity, mph',app:i.velo.mid,real:a.velo});}
+  return rows;}
+function renderAccuracy(h){const box=$('acc'),rows=accuracyRows(h);
+  if(!rows.length){box.innerHTML='<p class="note">No real readings saved yet. After an analysis, enter a radar or launch monitor number under the speed section of the report.</p>';return;}
+  const groups={};for(const x of rows){(groups[x.what]=groups[x.what]||[]).push(Math.abs(x.app-x.real));}
+  box.innerHTML=`<div class="scroll"><table><thead><tr><th>Measure</th><th>Readings</th><th>Average miss</th></tr></thead><tbody>${Object.entries(groups).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="num">${v.length}</td><td class="num">${(v.reduce((s,x)=>s+x,0)/v.length).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="note">Golf numbers here are the untuned estimates, so you can see how far off the base formula is.</p>
+    <div class="row"><button class="btn small" type="button" id="acc-copy">Copy all readings</button><span class="note" id="acc-msg" aria-live="polite"></span></div>`;
+  $('acc-copy').onclick=async()=>{const csv='date,measure,app_estimate,real_reading\n'+rows.map(x=>[x.d,x.what,x.app.toFixed(1),x.real].map(v=>`"${v}"`).join(',')).join('\n');
+    try{await navigator.clipboard.writeText(csv);$('acc-msg').textContent='Copied. Paste into a spreadsheet or a message to Claude.';}catch(e){$('acc-msg').textContent='Copy was blocked by this browser.';}};}
+function renderHistory(){const h=loadHistory(),ul=$('hist');renderAccuracy(h);
   if(!h.length){ul.innerHTML='<li><span class="note">No sessions yet. Your reports show up here after you analyze a video.</span></li>';return;}
   ul.innerHTML=h.map((r,i)=>{const g=KC.gradeAll(r.metrics,r.cfg),c=r.cfg;const d=new Date(r.ts);
     return `<li><div><b>${NAMES[c.sport]}${c.sport==='golf'?', '+NAMES[c.club].toLowerCase():''}, ${NAMES[c.view].toLowerCase()}</b><br><span class="note">${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span></div><div class="row"><span class="s">${g.score}</span><button class="btn small" type="button" data-open="${i}">Open</button></div></li>`;}).join('');
